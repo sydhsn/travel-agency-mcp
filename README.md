@@ -1,98 +1,314 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Travel Agency — Backend MCP Server Documentation
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+## Overview
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+The backend is a NestJS application that acts as an **MCP (Model Context Protocol) server**. It exposes travel agency operations — adding travelers, listing them, searching by destination — as MCP tools that any MCP-compatible client can invoke via a single `POST /mcp/tools/call` endpoint.
 
-## Description
+- **Framework:** NestJS (Node.js + TypeScript)
+- **Database:** MongoDB via Mongoose
+- **API Docs:** Swagger at http://localhost:3000/api/docs
+- **Server port:** 3000
+- **Protocol:** MCP `2024-11-05`
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+---
 
-## Project setup
+## Project Structure
 
-```bash
-$ npm install
+```
+travel-agency-mcp/
+├── src/
+│   ├── main.ts                       ← Bootstrap, CORS, Swagger, port 3000
+│   ├── app.module.ts                 ← Root module, MongoDB connection
+│   └── travel/
+│       ├── travel.module.ts          ← Feature module wiring
+│       ├── travel.controller.ts      ← REST endpoints (/travel/*)
+│       ├── travel.service.ts         ← MongoDB business logic
+│       ├── travel-mcp.controller.ts  ← MCP endpoints (/mcp/*)
+│       ├── travel-mcp.service.ts     ← MCP tool routing & handlers
+│       ├── traveler.schema.ts        ← Mongoose schema definition
+│       └── travel.types.ts          ← Shared TypeScript interfaces & DTOs
 ```
 
-## Compile and run the project
+---
 
-```bash
-# development
-$ npm run start
+## Module Architecture
 
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+```
+AppModule
+└── TravelModule
+    ├── TravelController           ← REST API  (/travel/*)
+    ├── TravelService              ← MongoDB operations
+    ├── TravelMcpController        ← MCP API   (/mcp/*)
+    └── TravelMcpService           ← MCP tool routing (uses TravelService)
 ```
 
-## Run tests
+`TravelMcpService` wraps `TravelService` — it does not touch MongoDB directly. All DB work goes through `TravelService`.
 
-```bash
-# unit tests
-$ npm run test
+---
 
-# e2e tests
-$ npm run test:e2e
+## MCP Endpoints
 
-# test coverage
-$ npm run test:cov
+### `GET /mcp/initialize`
+
+MCP handshake. Returns server identity and capabilities.
+
+**Response:**
+```json
+{
+  "protocolVersion": "2024-11-05",
+  "capabilities": {
+    "tools": { "listChanged": false }
+  },
+  "serverInfo": {
+    "name": "travel-agency-mcp-server",
+    "version": "1.0.0"
+  }
+}
 ```
 
-## Deployment
+---
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+### `GET /mcp/tools`
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Returns all available tools with their input schemas. MCP clients use this to discover what they can call.
 
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+**Response:**
+```json
+{
+  "tools": [
+    {
+      "name": "add_traveler",
+      "description": "Adds a new traveler...",
+      "inputSchema": {
+        "type": "object",
+        "properties": { ... },
+        "required": ["name", "email", "phone", "passportNumber", "destination"]
+      }
+    },
+    ...
+  ]
+}
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+---
 
-## Resources
+### `POST /mcp/tools/call`
 
-Check out a few resources that may come in handy when working with NestJS:
+**The core MCP endpoint.** Receives a tool name and arguments, executes the tool, returns the result.
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+**Request body:**
+```json
+{
+  "name": "add_traveler",
+  "arguments": {
+    "name": "John Doe",
+    "email": "john@example.com",
+    "phone": "+1-555-0100",
+    "passportNumber": "P1234567",
+    "destination": "Paris, France"
+  }
+}
+```
 
-## Support
+**Response:**
+```json
+{
+  "content": [{ "type": "text", "text": "Traveler \"John Doe\" added successfully with ID: abc123" }],
+  "traveler": {
+    "id": "abc123",
+    "name": "John Doe",
+    "email": "john@example.com",
+    "phone": "+1-555-0100",
+    "passportNumber": "P1234567",
+    "destination": "Paris, France",
+    "createdAt": "2026-03-02T10:00:00.000Z"
+  }
+}
+```
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+---
 
-## Stay in touch
+## Available MCP Tools
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+### `add_traveler`
 
-## License
+Registers a new traveler in the system.
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | Yes | Full name of the traveler |
+| `email` | string | Yes | Email address (must be unique) |
+| `phone` | string | Yes | Phone number |
+| `passportNumber` | string | Yes | Passport number |
+| `destination` | string | Yes | Travel destination (e.g. Paris, France) |
+
+**Returns:** `{ content, traveler }`
+
+---
+
+### `list_travelers`
+
+Returns all registered travelers.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| *(none)* | — | — | No arguments needed |
+
+**Returns:** `{ content, travelers[], total }`
+
+---
+
+### `get_travelers_by_destination`
+
+Finds travelers going to a specific destination. Uses case-insensitive regex match.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `destination` | string | Yes | Destination to filter by (e.g. Paris, Tokyo) |
+
+**Returns:** `{ content, travelers[], total, destination }`
+
+---
+
+## MCP Response Format
+
+All tool responses follow this consistent shape:
+
+```typescript
+{
+  content: [{ type: 'text', text: string }],  // human-readable result message
+  travelers?: Traveler[],                      // present in list/search results
+  traveler?: Traveler,                         // present in add result
+  total?: number,                              // count of results
+  destination?: string                         // echoed back in search results
+}
+```
+
+---
+
+## REST Endpoints (Legacy)
+
+These are the original REST endpoints. The MCP layer wraps the same service underneath.
+
+| Method | Endpoint | Action |
+|---|---|---|
+| `POST` | `/travel/travelers` | Add a new traveler |
+| `GET` | `/travel/travelers` | List all travelers |
+| `GET` | `/travel/travelers/:id` | Get traveler by ID |
+| `GET` | `/travel/travelers/destination/:dest` | Filter by destination |
+
+---
+
+## Business Logic — `TravelService`
+
+**File:** `src/travel/travel.service.ts`
+
+All MongoDB interactions happen here.
+
+| Method | Operation | Details |
+|---|---|---|
+| `addTraveler(dto)` | `Model.create(dto)` | Inserts new document |
+| `listTravelers()` | `Model.find()` | Returns all travelers |
+| `getTraveler(id)` | `Model.findById(id)` | Returns single traveler or throws `NotFoundException` |
+| `getTravelersByDestination(dest)` | `Model.find({ destination: { $regex, $options: 'i' } })` | Case-insensitive partial match |
+
+---
+
+## MongoDB Schema
+
+**File:** `src/travel/traveler.schema.ts`
+
+- **Database:** `travel-app`
+- **Collection:** `travelers`
+- **Connection:** `mongodb://localhost:27017/travel-app`
+
+| Field | Type | Constraints |
+|---|---|---|
+| `name` | String | Required |
+| `email` | String | Required, unique |
+| `phone` | String | Required |
+| `passportNumber` | String | Required |
+| `destination` | String | Required |
+| `createdAt` | Date | Auto (timestamps: true) |
+| `updatedAt` | Date | Auto (timestamps: true) |
+
+---
+
+## TypeScript Types
+
+**File:** `src/travel/travel.types.ts`
+
+```typescript
+interface Traveler {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  passportNumber: string;
+  destination: string;
+  createdAt: string;
+}
+
+interface CreateTravelerDto {
+  name: string;
+  email: string;
+  phone: string;
+  passportNumber: string;
+  destination: string;
+}
+```
+
+---
+
+## Tool Routing — `TravelMcpService`
+
+**File:** `src/travel/travel-mcp.service.ts`
+
+```
+callTool(name, args)
+    ├── 'add_traveler'                 → handleAddTraveler(args)
+    ├── 'list_travelers'               → handleListTravelers()
+    └── 'get_travelers_by_destination' → handleGetByDestination(args)
+```
+
+Unknown tool names throw: `Error: Unknown tool: <name>`
+
+---
+
+## CORS Configuration
+
+Configured in `main.ts` to allow the frontend:
+
+```typescript
+app.enableCors({
+  origin: 'http://localhost:5173',
+  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+});
+```
+
+---
+
+## Running the Server
+
+### Prerequisites
+- Node.js 18+
+- MongoDB running on port `27017`
+
+### Start MongoDB (macOS via Homebrew)
+```bash
+brew services start mongodb-community
+```
+
+### Install & Start
+
+```bash
+cd travel-agency-mcp
+npm install
+npm run start:dev     # development with watch mode
+# or
+npm run start         # production start
+```
+
+- Server: **http://localhost:3000**
+- Swagger UI: **http://localhost:3000/api/docs**

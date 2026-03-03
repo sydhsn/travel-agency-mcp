@@ -1,0 +1,189 @@
+Travel Agency — Backend MCP Server Documentation
+
+OVERVIEW
+The backend is a NestJS application that acts as an MCP (Model Context Protocol) server.
+It exposes travel agency operations as MCP tools that any MCP-compatible client can invoke
+via a single POST /mcp/tools/call endpoint.
+
+- Framework: NestJS (Node.js + TypeScript)
+- Database: MongoDB via Mongoose
+- API Docs: Swagger at http://localhost:3000/api/docs
+- Server port: 3000
+- Protocol: MCP 2024-11-05
+
+
+PROJECT STRUCTURE
+
+travel-agency-mcp/
+├── src/
+│   ├── main.ts                       ← Bootstrap, CORS, Swagger, port 3000
+│   ├── app.module.ts                 ← Root module, MongoDB connection
+│   └── travel/
+│       ├── travel.module.ts          ← Feature module wiring
+│       ├── travel.controller.ts      ← REST endpoints (/travel/*)
+│       ├── travel.service.ts         ← MongoDB business logic
+│       ├── travel-mcp.controller.ts  ← MCP endpoints (/mcp/*)
+│       ├── travel-mcp.service.ts     ← MCP tool routing & handlers
+│       ├── traveler.schema.ts        ← Mongoose schema definition
+│       └── travel.types.ts           ← Shared TypeScript interfaces & DTOs
+
+
+MODULE ARCHITECTURE
+
+AppModule
+└── TravelModule
+    ├── TravelController     ← REST API  (/travel/*)
+    ├── TravelService        ← MongoDB operations
+    ├── TravelMcpController  ← MCP API   (/mcp/*)
+    └── TravelMcpService     ← MCP tool routing (uses TravelService)
+
+TravelMcpService wraps TravelService. All DB work goes through TravelService.
+
+
+MCP ENDPOINTS
+
+GET /mcp/initialize
+  MCP handshake. Returns server identity and capabilities.
+  Response:
+  {
+    "protocolVersion": "2024-11-05",
+    "capabilities": { "tools": { "listChanged": false } },
+    "serverInfo": { "name": "travel-agency-mcp-server", "version": "1.0.0" }
+  }
+
+GET /mcp/tools
+  Returns all available tools with their input schemas.
+  MCP clients use this to discover what they can call.
+
+POST /mcp/tools/call
+  The core MCP endpoint. Receives a tool name and arguments,
+  executes the tool, returns the result.
+
+  Request body:
+  {
+    "name": "add_traveler",
+    "arguments": {
+      "name": "John Doe",
+      "email": "john@example.com",
+      "phone": "+1-555-0100",
+      "passportNumber": "P1234567",
+      "destination": "Paris, France"
+    }
+  }
+
+  Response:
+  {
+    "content": [{ "type": "text", "text": "Traveler \"John Doe\" added successfully with ID: abc123" }],
+    "traveler": {
+      "id": "abc123",
+      "name": "John Doe",
+      "email": "john@example.com",
+      "phone": "+1-555-0100",
+      "passportNumber": "P1234567",
+      "destination": "Paris, France",
+      "createdAt": "2026-03-02T10:00:00.000Z"
+    }
+  }
+
+
+AVAILABLE MCP TOOLS
+
+1. add_traveler
+   Registers a new traveler in the system.
+   Arguments:
+     name            string   Required   Full name
+     email           string   Required   Email (must be unique)
+     phone           string   Required   Phone number
+     passportNumber  string   Required   Passport number
+     destination     string   Required   Travel destination
+   Returns: { content, traveler }
+
+2. list_travelers
+   Returns all registered travelers. No arguments needed.
+   Returns: { content, travelers[], total }
+
+3. get_travelers_by_destination
+   Finds travelers going to a specific destination. Case-insensitive match.
+   Arguments:
+     destination     string   Required   Destination to filter by
+   Returns: { content, travelers[], total, destination }
+
+
+MCP RESPONSE FORMAT
+
+All tool responses follow this shape:
+{
+  content: [{ type: 'text', text: string }],  // human-readable message
+  travelers?: Traveler[],                      // list/search results
+  traveler?: Traveler,                         // add result
+  total?: number,                              // count
+  destination?: string                         // echoed in search
+}
+
+
+REST ENDPOINTS (Legacy)
+
+POST   /travel/travelers                       Add a new traveler
+GET    /travel/travelers                       List all travelers
+GET    /travel/travelers/:id                   Get traveler by ID
+GET    /travel/travelers/destination/:dest     Filter by destination
+
+
+BUSINESS LOGIC — TravelService
+
+File: src/travel/travel.service.ts
+
+addTraveler(dto)                    Model.create(dto)
+listTravelers()                     Model.find()
+getTraveler(id)                     Model.findById(id)  — throws NotFoundException if missing
+getTravelersByDestination(dest)     Model.find({ destination: { $regex, $options: 'i' } })
+
+
+MONGODB SCHEMA
+
+File: src/travel/traveler.schema.ts
+Database: travel-app
+Collection: travelers
+Connection: mongodb://localhost:27017/travel-app
+
+Field            Type     Constraints
+name             String   Required
+email            String   Required, unique
+phone            String   Required
+passportNumber   String   Required
+destination      String   Required
+createdAt        Date     Auto (timestamps: true)
+updatedAt        Date     Auto (timestamps: true)
+
+
+TOOL ROUTING — TravelMcpService
+
+callTool(name, args)
+    ├── 'add_traveler'                 → handleAddTraveler(args)
+    ├── 'list_travelers'               → handleListTravelers()
+    └── 'get_travelers_by_destination' → handleGetByDestination(args)
+
+Unknown tool names throw: Error: Unknown tool: <name>
+
+
+CORS CONFIGURATION
+
+Origin: http://localhost:5173
+Methods: GET, POST, PUT, DELETE
+Allowed headers: Content-Type, Authorization
+
+
+RUNNING THE SERVER
+
+Prerequisites: Node.js 18+, MongoDB on port 27017
+
+  # Start MongoDB
+  brew services start mongodb-community
+
+  # Start server
+  cd travel-agency-mcp
+  npm install
+  npm run start:dev
+
+Server:  http://localhost:3000
+Swagger: http://localhost:3000/api/docs
